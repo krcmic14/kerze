@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#16120e">
+<title>Kerzen</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,system-ui,sans-serif;background:#16120e;color:#f3e9dc;display:flex;justify-content:center}
+main{width:100%;max-width:420px;padding:24px 20px 40px}
+h1{font-size:22px;font-weight:600;margin:0 0 4px;display:flex;align-items:center;gap:10px}
+.st{color:#c9b8a3;font-size:14px;margin:0 0 18px;min-height:1.2em}
+.flame{width:18px;height:28px;border-radius:50% 50% 50% 50%/60% 60% 40% 40%;background:radial-gradient(circle at 50% 70%,#fff3c4,#ffb341 45%,#e0661b 80%);box-shadow:0 0 18px #ffa53a;transition:opacity .4s}
+.off .flame{opacity:.15;box-shadow:none}
+button{font:inherit;cursor:pointer}
+button.big{width:100%;padding:16px;font-size:18px;border:0;border-radius:14px;background:#ff9f3a;color:#1a120a;font-weight:600}
+.off button#pw{background:#3a322a;color:#f3e9dc}
+.card{background:#211b15;border-radius:14px;padding:16px;margin-top:16px}
+.card h2{font-size:15px;margin:0 0 12px;font-weight:600}
+label{display:flex;justify-content:space-between;align-items:center;font-size:15px;margin-bottom:10px;gap:10px}
+label span{color:#c9b8a3;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:#ff9f3a;height:28px}
+input[type=time],select{background:#2e261e;color:#f3e9dc;border:0;border-radius:8px;padding:8px 10px;font-size:16px}
+input[type=checkbox]{width:22px;height:22px;accent-color:#ff9f3a}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.row button{flex:1;padding:10px 0;border:0;border-radius:10px;background:#2e261e;color:#f3e9dc;font-size:14px;min-height:40px}
+.row button.sel{background:#ff9f3a;color:#1a120a}
+.duo{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.dev{background:#2a221b;border-radius:10px;padding:10px 12px;font-size:14px}
+.dev b{display:block;font-size:15px;margin-bottom:2px}
+.dev small{color:#c9b8a3;display:block;line-height:1.4}
+.note{font-size:13px;color:#a8977f;margin:10px 0 0;line-height:1.45}
+.dim{opacity:.45}
+.err{color:#ff9b8a}
+#ui[hidden],#start[hidden]{display:none}
+a{color:#c9b8a3}
+</style></head><body><main id="app" class="off">
+<h1><div class="flame"></div>Kerzen</h1>
+<p class="st" id="st">Nicht verbunden</p>
+
+<section id="start">
+ <button class="big" id="connect">Mit Kerze verbinden</button>
+ <p class="note" id="hint">Im Auswahlfenster „Kerze“ wählen. Die zweite Kerze („Kerze-2“) übernimmt alle Einstellungen automatisch.</p>
+</section>
+
+<section id="ui" hidden>
+ <button class="big" id="pw">…</button>
+ <div class="card">
+  <label>Helligkeit <span id="bv"></span></label><input id="b" type="range" min="1" max="100">
+ </div>
+ <div class="card">
+  <label>Flackern <span id="dv"></span></label><input id="d" type="range" min="0" max="100">
+  <label style="margin-top:14px">Tempo <span id="sv"></span></label><input id="s" type="range" min="1" max="100">
+ </div>
+ <div class="card">
+  <h2>Zeitplan</h2>
+  <label>Täglich automatisch <input type="checkbox" id="so"></label>
+  <div id="sched">
+   <label>Kerzen an um <input type="time" id="cs"></label>
+   <label>Leuchtdauer <select id="cd"></select></label>
+  </div>
+ </div>
+ <div class="card">
+  <label>Von Hand eingeschaltet: aus nach</label>
+  <div class="row" id="timers"></div>
+ </div>
+ <div class="card">
+  <h2>Kerzen</h2>
+  <div class="duo">
+   <div class="dev"><b>Kerze 1</b><small id="m1"></small></div>
+   <div class="dev"><b>Kerze 2</b><small id="m2"></small></div>
+  </div>
+  <div class="row" style="margin-top:12px">
+   <button id="sync">Kerze 2 jetzt abgleichen</button>
+   <button id="ident">Kerze 1 blinken</button>
+  </div>
+ </div>
+ <p class="note">Beim Verbinden stellt das Handy die Uhr der Kerzen. Ohne Verbindung laufen beide Kerzen nach ihrem Zeitplan weiter.</p>
+ <p style="margin-top:16px"><button class="row" id="disc" style="background:none;border:0;color:#c9b8a3;text-decoration:underline;padding:0">Trennen</button></p>
+</section>
+</main>
+<script>
+{
+const U=n=>`4b45525a-${n}-4b45-9e1a-6b65727a6531`;
+const SVC=U('0001'),CFG=U('0002'),CTL=U('0003'),STA=U('0004');
+const $=id=>document.getElementById(id);
+const T=[0,15,30,60,120,240];
+let dev=null,chCfg=null,chCtl=null,chSta=null,cfg=null,st=null,queue=Promise.resolve(),cfgTimer=null;
+
+const hm=m=>String(m/60|0).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+const mi=s=>{const[a,b]=s.split(':');return +a*60+ +b};
+const volts=mv=>mv?(mv/1000).toFixed(2).replace('.',',')+' V':'–';
+const battWord=mv=>!mv?'':mv>=2700?' (voll)':mv>=2400?' (ok)':mv>=2200?' (bald wechseln)':' (leer)';
+
+for(let h=1;h<=12;h++){const o=document.createElement('option');o.value=h*60;o.textContent=h+' h';$('cd').appendChild(o)}
+T.forEach(m=>{const b=document.createElement('button');b.textContent=m?(m<60?m+' min':m/60+' h'):'Plan';b.dataset.m=m;b.onclick=()=>{cfg.timerMin=m;sendCfg(0)};$('timers').appendChild(b)});
+
+function enqueue(fn){queue=queue.then(fn).catch(e=>console.warn(e));return queue}
+function packCfg(c){const v=new DataView(new ArrayBuffer(12));v.setUint8(0,1);v.setUint8(1,c.b);v.setUint8(2,c.d);v.setUint8(3,c.s);v.setUint8(4,c.so);v.setUint8(5,0);v.setUint16(6,c.timerMin,true);v.setUint16(8,c.cs,true);v.setUint16(10,c.cd,true);return v.buffer}
+function unpackCfg(v){return{b:v.getUint8(1),d:v.getUint8(2),s:v.getUint8(3),so:v.getUint8(4),timerMin:v.getUint16(6,true),cs:v.getUint16(8,true),cd:v.getUint16(10,true)}}
+function unpackSta(v){return{on:v.getUint8(0),clk:v.getUint8(1),now:v.getUint16(2,true),off:v.getUint16(4,true),batt:v.getUint16(6,true),role:v.getUint8(8),slave:v.getUint8(9),slaveBatt:v.getUint16(10,true),ago:v.getUint16(12,true)}}
+
+function sendCfg(delay=250){render();clearTimeout(cfgTimer);cfgTimer=setTimeout(()=>enqueue(()=>chCfg.writeValueWithResponse(packCfg(cfg))),delay)}
+function sendCtl(bytes){return enqueue(()=>chCtl.writeValueWithResponse(new Uint8Array(bytes)))}
+function timeBytes(){
+ const y=new Date().getFullYear(),jan=-new Date(y,0,1).getTimezoneOffset(),jul=-new Date(y,6,1).getTimezoneOffset();
+ const std=Math.min(jan,jul),dst=jan!==jul?1:0,utc=Math.floor(Date.now()/1000);
+ const v=new DataView(new ArrayBuffer(8));v.setUint8(0,2);v.setUint32(1,utc,true);v.setInt16(5,std,true);v.setUint8(7,dst);return [...new Uint8Array(v.buffer)];
+}
+
+function render(){
+ if(!cfg)return;
+ for(const k of['b','d','s'])if(document.activeElement!==$(k))$(k).value=cfg[k];
+ $('bv').textContent=cfg.b+' %';$('dv').textContent=cfg.d?cfg.d+' %':'aus';$('sv').textContent=cfg.s<35?'ruhig':cfg.s>65?'lebhaft':'natürlich';
+ $('so').checked=!!cfg.so;$('sched').className=cfg.so?'':'dim';
+ if(document.activeElement!==$('cs'))$('cs').value=hm(cfg.cs);
+ $('cd').value=cfg.cd;
+ document.querySelectorAll('#timers button').forEach(b=>b.className=+b.dataset.m===cfg.timerMin?'sel':'');
+ if(!st)return;
+ $('app').className=st.on?'':'off';$('pw').textContent=st.on?'Ausschalten':'Einschalten';
+ $('st').textContent='Verbunden · '+(st.clk?'Uhrzeit '+hm(st.now)+' · ':'')+(st.on?(st.off!==0xFFFF?'an bis '+hm(st.off):'an'):'aus');
+ $('m1').textContent=`Batterie ${volts(st.batt)}${battWord(st.batt)}`;
+ const ss={0:'noch nie abgeglichen',1:'wird gesucht …',2:'abgeglichen',3:'nicht gefunden',4:'Fehler beim Abgleich'}[st.slave]||'';
+ const ago=st.ago===0xFFFF?'':st.ago<1?' (gerade eben)':` (vor ${st.ago<120?st.ago+' min':Math.round(st.ago/60)+' h'})`;
+ $('m2').innerHTML='';$('m2').append(ss+(st.slave===2||st.ago!==0xFFFF?ago:''),document.createElement('br'),`Batterie ${volts(st.slaveBatt)}${battWord(st.slaveBatt)}`);
+ $('m2').className=st.slave===3||st.slave===4?'err':'';
+}
+
+function onStatus(e){st=unpackSta(e.target.value);render()}
+function showUI(on){$('ui').hidden=!on;$('start').hidden=on;if(!on){$('st').textContent='Nicht verbunden';$('app').className='off'}}
+
+async function connect(){
+ if(!navigator.bluetooth){$('hint').innerHTML='Dieser Browser kann kein Bluetooth. Auf dem iPhone die kostenlose App <b>Bluefy</b> verwenden und diese Seite dort öffnen; am Computer Chrome oder Edge.';$('hint').className='note err';return}
+ try{
+  $('st').textContent='Suche …';
+  dev=await navigator.bluetooth.requestDevice({filters:[{name:'Kerze',services:[SVC]}],optionalServices:[SVC]});
+  dev.addEventListener('gattserverdisconnected',()=>{showUI(false);$('connect').textContent='Erneut verbinden'});
+  await openGatt();
+ }catch(e){$('st').textContent=e.name==='NotFoundError'?'Keine Kerze ausgewählt':'Fehler: '+e.message}
+}
+async function openGatt(){
+ $('st').textContent='Verbinde …';
+ const srv=await dev.gatt.connect(),svc=await srv.getPrimaryService(SVC);
+ chCfg=await svc.getCharacteristic(CFG);chCtl=await svc.getCharacteristic(CTL);chSta=await svc.getCharacteristic(STA);
+ queue=Promise.resolve();
+ await sendCtl(timeBytes());
+ cfg=unpackCfg(await chCfg.readValue());
+ st=unpackSta(await chSta.readValue());
+ chSta.addEventListener('characteristicvaluechanged',onStatus);
+ await chSta.startNotifications();
+ showUI(true);render();
+}
+
+$('connect').onclick=()=>dev&&!dev.gatt.connected&&chCfg?openGatt().catch(()=>connect()):connect();
+$('pw').onclick=()=>{if(!st)return;st.on=st.on?0:1;render();sendCtl([1,st.on])};
+for(const k of['b','d','s'])$(k).oninput=e=>{cfg[k]=+e.target.value;sendCfg()};
+$('so').onchange=e=>{cfg.so=e.target.checked?1:0;sendCfg(0)};
+$('cs').onchange=e=>{if(e.target.value){cfg.cs=mi(e.target.value);sendCfg(0)}};
+$('cd').onchange=e=>{cfg.cd=+e.target.value;sendCfg(0)};
+$('sync').onclick=()=>sendCtl([4]);
+$('ident').onclick=()=>sendCtl([3]);
+$('disc').onclick=()=>dev&&dev.gatt.disconnect();
+}
+</script></body></html>
